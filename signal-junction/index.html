@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"><title>Signal Junction</title><style>
-*{box-sizing:border-box}html,body{height:100%;margin:0;background:#07101b;color:#f6f4e5;font-family:system-ui,sans-serif;overflow:hidden}body{display:grid;place-items:center}main{position:relative;aspect-ratio:1050/1680;height:min(100dvh,160vw);max-width:100vw;max-height:100dvh;overflow:hidden;background:#111e29;box-shadow:0 0 80px #00d4a02a;touch-action:none}canvas{display:block;width:100%;height:100%;touch-action:none}button{position:absolute;bottom:2%;left:10%;width:80%;height:7%;border:2px solid #f7d486;border-radius:14px;color:#fff5ce;background:#34251c;font:900 clamp(13px,3.5vw,28px) system-ui;letter-spacing:.09em;cursor:pointer;box-shadow:0 5px 0 #0a1119}button:active{transform:translateY(3px);box-shadow:0 2px 0 #0a1119}button:focus-visible{outline:3px solid #fff;outline-offset:3px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+*{box-sizing:border-box}html,body{height:100%;margin:0;background:#07101b;color:#f6f4e5;font-family:system-ui,sans-serif;overflow:hidden}body{display:grid;place-items:center}main{position:relative;aspect-ratio:1050/1680;height:min(100dvh,160vw);max-width:100vw;max-height:100dvh;overflow:hidden;background:#111e29;box-shadow:0 0 80px #00d4a02a;touch-action:none}canvas{display:block;width:100%;height:100%;touch-action:none}button{position:absolute;bottom:2%;left:10%;width:80%;height:7%;border:3px solid #ffdc8b;border-radius:17px;color:#fff5ce;background:linear-gradient(180deg,#684027,#392819);font:900 clamp(13px,3.5vw,28px) system-ui;letter-spacing:.09em;cursor:pointer;box-shadow:0 5px 0 #0a1119,0 0 18px #ffcb5933}button:active{transform:translateY(3px);box-shadow:0 2px 0 #0a1119}button:focus-visible{outline:3px solid #fff;outline-offset:3px}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 </style></head><body><main id="cabinet"><canvas id="game" width="1050" height="1680" role="img" aria-label="Signal Junction railway routing game"></canvas><button id="control" type="button">START / SPACE</button><span id="status" class="sr-only" aria-live="polite"></span></main>
 <script id="rules">
 (function(global){'use strict';
@@ -22,24 +22,251 @@
   global.SignalJunction={STATIONS,DURATION,LAST_SPAWN,MAX_MISSES,APPROACH,BRANCH,newGame,cycle,advance,scores,qualify,addScore};
 })(globalThis);
 </script>
+<script id="feedback">
+(function(global){'use strict';
+  const MILESTONES=[3,6,10,15,20,25,30];
+  function create(best=0){return {time:0,switched:null,locks:[],bursts:[],banner:null,shown:0,from:0,to:0,scoreAt:0,best};}
+  function getScore(f){const p=Math.min(1,Math.max(0,(f.time-f.scoreAt)/.30));return Math.round(f.from+(f.to-f.from)*(1-(1-p)**3));}
+  function tick(f,dt){f.time+=Math.max(0,Number.isFinite(dt)?dt:0);f.shown=getScore(f);f.locks=f.locks.filter(e=>f.time-e.at<.55);f.bursts=f.bursts.filter(e=>f.time-e.at<1.05);if(f.banner&&f.time-f.banner.at>=f.banner.duration)f.banner=null;}
+  function switched(f,route){f.switched={route,at:f.time};return 'switch';}
+  function event(f,e,score){
+    if(e.kind==='lock'){f.locks.push({route:e.route,at:f.time});return 'latch';}
+    if(e.kind==='hit'){
+      const milestone=MILESTONES.includes(e.streak);
+      const kind=e.express?'express':milestone?'milestone':'hit';
+      f.from=getScore(f);f.to=score;f.scoreAt=f.time;
+      f.bursts.push({route:e.target,kind,points:e.points,at:f.time,streak:e.streak});
+      const banner={kind,label:e.express?'EXPRESS DELIVERY  ×2':milestone?e.streak+' IN A ROW!':'ON TRACK',detail:'+'+e.points+'  •  '+e.streak+' STREAK',at:f.time,duration:kind==='hit'?.78:1.12};
+      if(!f.banner||f.banner.kind==='hit'||f.banner.kind==='miss'||kind!=='hit')f.banner=banner;
+      return kind;
+    }
+    if(e.kind==='miss'){
+      f.bursts.push({route:e.route,kind:'miss',at:f.time,target:e.target});
+      f.banner={kind:'miss',label:'MISROUTED',detail:'NEEDED '+global.SignalJunction.STATIONS[e.target].name+'  •  STREAK RESET',at:f.time,duration:1.3};
+      return 'miss';
+    }
+    return null;
+  }
+  function result(score,best){if(!score&&!best)return {label:'FIRST RECORD AWAITS',detail:'ROUTE A TRAIN TO SET YOUR BEST',record:false};return score>best?{label:best>0?'NEW PERSONAL BEST!':'FIRST YARD RECORD!',detail:'+'+score.toLocaleString()+' POINTS',record:true}:score===best&&score>0?{label:'PERSONAL BEST MATCHED',detail:'ONE MORE DELIVERY TO BEAT IT',record:false}:{label:'CHASING THE RECORD',detail:(Math.max(0,best-score)).toLocaleString()+' POINTS TO TIE',record:false};}
+  global.SignalJunctionFeedback={create,tick,switched,event,getScore,result};
+})(globalThis);
+</script>
 <script>
-(()=>{'use strict';const R=globalThis.SignalJunction,cv=document.getElementById('game'),ctx=cv.getContext('2d'),button=document.getElementById('control'),live=document.getElementById('status');const W=1050,H=1680,cx=525,jy=1010,stations=[185,525,865];let game=null,screen='title',last=0,held=false,pressedAt=0,pressedScreen='',initials=['A','A','A'],letter=0,entryTime=0,flash=null,table=[];try{table=R.scores(JSON.parse(localStorage.getItem('signal-junction.scores')||'[]'));}catch{}let audio=null,muted=false;
-function sound(kind){if(muted)return;try{audio??=new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')void audio.resume();const o=audio.createOscillator(),g=audio.createGain();o.type=kind==='miss'?'square':'triangle';o.frequency.setValueAtTime(kind==='miss'?110:kind==='hit'?680:300,audio.currentTime);o.frequency.exponentialRampToValueAtTime(kind==='hit'?920:kind==='miss'?60:180,audio.currentTime+.09);g.gain.setValueAtTime(.035,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.12);o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+.13);}catch{}}
-function say(s){live.textContent=s;}function start(){game=R.newGame((Date.now()^Math.floor(Math.random()*0x80000000))>>>0);screen='playing';flash=null;button.textContent='SWITCH TRACK / SPACE';say('Train routing started. Tap to cycle Pine, Sun, Moon.');sound('switch');}
-function finish(){if(R.qualify(table,game.score)){screen='initials';initials=['A','A','A'];letter=0;entryTime=performance.now();button.textContent='TAP LETTER / HOLD TO LOCK';say('High score. Enter three initials.');}else{screen='over';button.textContent='PLAY AGAIN / SPACE';say(`Game over. Score ${game.score}.`);}}
-function lock(){letter++;entryTime=performance.now();if(letter===3){table=R.addScore(table,initials.join(''),game.score);try{localStorage.setItem('signal-junction.scores',JSON.stringify(table));}catch{}screen='over';button.textContent='PLAY AGAIN / SPACE';say('Score saved. Press to play again.');}}
-function press(){if(held)return;held=true;pressedScreen=screen;pressedAt=performance.now();if(screen==='title'||screen==='over')start();else if(screen==='playing'&&R.cycle(game)){sound('switch');say(`Track: ${R.STATIONS[game.route].name}`);}}function release(){if(!held)return;held=false;if(screen==='initials'&&pressedScreen==='initials'){if(performance.now()-pressedAt>=350)lock();else{initials[letter]=String.fromCharCode(65+(initials[letter].charCodeAt(0)-65+1)%26);entryTime=performance.now();}}}
-window.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();if(!e.repeat)press();}else if(e.code==='KeyM'){muted=!muted;}else if(e.code==='F11'){e.preventDefault();if(document.fullscreenElement)void document.exitFullscreen?.();else void document.getElementById('cabinet').requestFullscreen?.();}});window.addEventListener('keyup',e=>{if(e.code==='Space'){e.preventDefault();release();}});window.addEventListener('blur',()=>{held=false;});document.addEventListener('visibilitychange',()=>{if(document.hidden){held=false;last=0;}});for(const el of [button,cv]){el.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();el.setPointerCapture?.(e.pointerId);press();});el.addEventListener('pointerup',release);el.addEventListener('pointercancel',()=>{held=false;});el.addEventListener('lostpointercapture',()=>{held=false;});}button.addEventListener('click',e=>e.preventDefault());
-function text(s,x,y,size=40,color='#f6f4e5',align='center',weight=800){ctx.font=`${weight} ${size}px system-ui`;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillStyle=color;ctx.fillText(s,x,y);}
-function round(x,y,w,h,r,color,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=color;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=3;ctx.stroke();}}
-function track(x1,y1,x2,y2,active=false,col='#657786'){ctx.lineCap='round';ctx.strokeStyle='#263a47';ctx.lineWidth=43;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.strokeStyle=active?col:'#718492';ctx.lineWidth=7;for(const d of [-14,14]){ctx.beginPath();ctx.moveTo(x1+d,y1);ctx.lineTo(x2+d,y2);ctx.stroke();}const len=Math.hypot(x2-x1,y2-y1);for(let n=0;n<len;n+=38){const p=n/len,x=x1+(x2-x1)*p,y=y1+(y2-y1)*p;ctx.strokeStyle=active?'#b6a77c':'#485861';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(x-24,y);ctx.lineTo(x+24,y);ctx.stroke();}}
-function train(t){let x=cx,y=350+(jy-350)*Math.min(1,t.age/R.APPROACH);if(t.locked!==null){let p=Math.min(1,(t.age-R.APPROACH)/R.BRANCH);x=cx+(stations[t.locked]-cx)*p;y=jy+190*p;}const s=R.STATIONS[t.target];ctx.save();ctx.translate(x,y);round(-62,-45,124,90,18,'#102b3b',s.color);round(-48,-30,96,28,10,s.color);round(-47,4,94,29,12,'#203d4d');text(s.symbol,0,18,29,s.color);if(t.express)text('×2',83,0,25,'#ffdc78');ctx.restore();}
-function draw(){ctx.fillStyle='#101f2c';ctx.fillRect(0,0,W,H);const bg=ctx.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#102c3b');bg.addColorStop(.7,'#10212c');bg.addColorStop(1,'#07111b');ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);for(let y=0;y<H;y+=40){ctx.fillStyle='#ffffff05';ctx.fillRect(0,y,W,2);}text('SIGNAL JUNCTION',525,60,48,'#f7d486');text('NIGHT SHIFT  /  RAIL YARD 03',525,115,23,'#92a9bb', 'center',600);
-if(screen==='playing'){round(45,155,960,147,22,'#07131e','#405662');text('SCORE',165,192,24,'#9bb5c6');text(game.score.toLocaleString(),165,250,53,'#fff1bb');text('TIME',525,192,24,'#9bb5c6');text(Math.max(0,Math.ceil(R.DURATION-game.time))+'s',525,250,52,'#fff1bb');text('SIGNALS',850,192,24,'#9bb5c6');for(let i=0;i<3;i++){ctx.fillStyle=i<game.misses?'#4c3740':'#63e6a9';ctx.beginPath();ctx.arc(797+i*53,252,17,0,Math.PI*2);ctx.fill();}
-const s=R.STATIONS[game.route];text(game.time>R.LAST_SPAWN?'LAST TRAINS':`STREAK ${game.streak}  •  ${game.delivered} DELIVERED`,525,325,26,'#b8c8d4');track(cx,350,cx,jy,true,'#c3c4b5');for(let i=0;i<3;i++)track(cx,jy,stations[i],1200,i===game.route,R.STATIONS[i].color);round(cx-78,jy-49,156,98,25,'#0d202b',s.color);text('ROUTE',cx,jy-20,20,'#b8c8d4');text(s.symbol,cx,jy+16,35,s.color);for(let i=0;i<3;i++){const st=R.STATIONS[i];round(stations[i]-138,1205,276,126,18,i===game.route?'#26394a':'#0b1823',st.color);text(st.symbol,stations[i],1244,41,st.color);text(st.name,stations[i],1295,30,st.color);}
-for(const t of [...game.trains].reverse())train(t);if(flash&&flash.until>performance.now()){round(160,1360,730,70,18,'#07131e',flash.color);text(flash.label,525,1395,34,flash.color);}else text('TAP TO CYCLE  ▲  →  ●  →  ◆',525,1395,30,'#c1d0d8');
-}else{const over=screen==='over'||screen==='initials';text(over?'SHIFT COMPLETE':'ROUTE THE NIGHT',525,250,61,'#f7d486');text(over?`SCORE ${game.score.toLocaleString()}`:'One button. Three destinations.',525,335,38,'#f6f4e5');if(!over){track(cx,465,cx,760,true,'#c3c4b5');for(let i=0;i<3;i++){const s=R.STATIONS[i];track(cx,760,stations[i],985,i===0,s.color);round(stations[i]-125,985,250,120,18,'#0b1823',s.color);text(s.symbol,stations[i],1021,38,s.color);text(s.name,stations[i],1067,29,s.color);}text('Tap SPACE to switch tracks.',525,1172,35,'#e0edf4');text('Match each train’s symbol to its station.',525,1228,30,'#cad9e3');text('Build streaks. Three mistakes end the shift.',525,1280,29,'#cad9e3');text('72 SECONDS  •  FREE PLAY',525,1371,26,'#f7d486');}else if(screen==='initials'){text('NEW HIGH SCORE',525,480,52,'#63e6a9');for(let i=0;i<3;i++){round(245+i*195,640,170,220,25,'#162e40',i===letter?'#f7d486':'#546b7c');text(initials[i],330+i*195,750,108,'#fff1bb');}text('Tap to change letter. Hold to lock.',525,980,34,'#cad9e3');}else{text(`${game.delivered} delivered   •   best streak ${game.bestStreak}`,525,410,32,'#c0d0db');text('YARD RECORDS',525,510,42,'#63e6a9');for(let i=0;i<Math.min(8,table.length);i++){const row=table[i];text(`${String(i+1).padStart(2,'0')}   ${row.initials}`,240,590+i*80,34,'#eee','left');text(row.score.toLocaleString(),815,590+i*80,34,'#f7d486','right');}if(!table.length)text('No records yet.',525,620,33,'#96abba');}}
-text('M: SOUND  •  F11: FULLSCREEN',525,1510,22,'#8299ab');}
-function step(now){const dt=last?Math.min(.1,(now-last)/1000):0;last=now;if(screen==='playing'){R.advance(game,dt);for(const e of game.events.splice(0)){if(e.kind==='hit'){flash={label:`${e.express?'EXPRESS! ':''}+${e.points}   ×${e.streak} STREAK`,color:'#63e6a9',until:now+1100};sound('hit');say(`Delivered to ${R.STATIONS[e.target].name}. ${e.points} points.`);}else if(e.kind==='miss'){flash={label:`WRONG STATION!  ${3-game.misses} SIGNALS LEFT`,color:'#ff797f',until:now+1600};sound('miss');say(`Wrong station. ${3-game.misses} strikes remaining.`);}else if(e.kind==='over')finish();}}if(screen==='initials'&&!held&&now-entryTime>10000){while(screen==='initials')lock();}draw();requestAnimationFrame(step);}requestAnimationFrame(step);
+(()=>{'use strict';
+const R=globalThis.SignalJunction,F=globalThis.SignalJunctionFeedback;
+const cv=document.getElementById('game'),ctx=cv.getContext('2d'),button=document.getElementById('control'),live=document.getElementById('status');
+const W=1050,H=1680,cx=525,jy=980,stations=[185,525,865],font='system-ui';
+let game=null,fx=F.create(),screen='title',last=0,held=null,pressedAt=0,pressedScreen='',initials=['A','A','A'],letter=0,entryTime=0,table=[],priorBest=0,record=null,uiTime=0;
+try{table=R.scores(JSON.parse(localStorage.getItem('signal-junction.scores')||'[]'));}catch{}
+let audio=null,muted=false,reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+try{muted=localStorage.getItem('signal-junction.muted')==='1';}catch{}
+function voice(type,from,to,at,duration,volume){
+  const o=audio.createOscillator(),g=audio.createGain();o.type=type;
+  o.frequency.setValueAtTime(from,at);o.frequency.exponentialRampToValueAtTime(to,at+duration*.85);
+  g.gain.setValueAtTime(.0001,at);g.gain.exponentialRampToValueAtTime(volume,at+.006);g.gain.exponentialRampToValueAtTime(.0001,at+duration);
+  o.connect(g);g.connect(audio.destination);o.start(at);o.stop(at+duration+.015);
+}
+function sound(kind){
+  if(muted)return;
+  try{
+    audio??=new (window.AudioContext||window.webkitAudioContext)();
+    if(audio.state==='suspended')void audio.resume().catch(()=>{});
+    const n=audio.currentTime;
+    switch(kind){
+      case 'switch':voice('triangle',220,95,n,.065,.055);voice('square',650,280,n+.022,.035,.013);break;
+      case 'latch':voice('triangle',150,72,n,.09,.06);voice('sine',880,600,n+.035,.06,.025);break;
+      case 'hit':voice('sine',560,840,n,.11,.08);voice('triangle',1080,760,n+.045,.11,.026);break;
+      case 'milestone':voice('triangle',420,660,n,.17,.055);voice('sine',840,1250,n+.075,.15,.065);break;
+      case 'express':voice('triangle',250,980,n,.18,.055);voice('sine',1250,1900,n+.055,.16,.06);voice('triangle',980,730,n+.13,.15,.025);break;
+      case 'miss':voice('square',132,56,n,.18,.036);voice('triangle',105,70,n+.1,.15,.04);break;
+      case 'record':voice('triangle',450,950,n,.28,.055);voice('sine',1000,1500,n+.125,.24,.048);break;
+    }
+  }catch{}
+}
+function say(s){live.textContent=s;}
+function start(){
+  priorBest=table[0]?.score||0;fx=F.create(priorBest);record=null;
+  game=R.newGame((Date.now()^Math.floor(Math.random()*0x80000000))>>>0);
+  screen='playing';button.textContent='SWITCH TRACK / SPACE';
+  say('Train routing started. Tap to cycle Pine, Sun, Moon.');
+  sound(F.switched(fx,game.route));
+}
+function finish(){
+  record=F.result(game.score,priorBest);if(record.record&&game.score>0)sound('record');
+  if(R.qualify(table,game.score)){screen='initials';initials=['A','A','A'];letter=0;entryTime=performance.now();button.textContent='TAP LETTER / HOLD TO LOCK';say(record.label+'. Enter three initials.');}
+  else{screen='over';button.textContent='PLAY AGAIN / SPACE';say('Game over. Score '+game.score+'. '+record.detail);}
+}
+function lock(){
+  letter++;entryTime=performance.now();
+  if(letter===3){table=R.addScore(table,initials.join(''),game.score);try{localStorage.setItem('signal-junction.scores',JSON.stringify(table));}catch{}
+    screen='over';button.textContent='PLAY AGAIN / SPACE';say('Score saved. Press to play again.');}
+}
+function press(source){
+  if(held!==null)return;held=source;pressedScreen=screen;pressedAt=performance.now();
+  if(screen==='title'||screen==='over')start();
+  else if(screen==='playing'&&R.cycle(game)){sound(F.switched(fx,game.route));say('Track: '+R.STATIONS[game.route].name);}
+}
+function release(source){
+  if(held!==source)return;held=null;
+  if(screen==='initials'&&pressedScreen==='initials'){if(performance.now()-pressedAt>=350)lock();else{initials[letter]=String.fromCharCode(65+(initials[letter].charCodeAt(0)-65+1)%26);entryTime=performance.now();}}
+}
+function clearInput(){held=null;last=0;}
+window.addEventListener('keydown',e=>{
+  if(e.code==='Space'){e.preventDefault();if(!e.repeat)press('space');}
+  else if(e.code==='KeyM'&&!e.repeat){muted=!muted;try{localStorage.setItem('signal-junction.muted',muted?'1':'0');}catch{}say(muted?'Sound off.':'Sound on.');}
+  else if(e.code==='F11'&&!e.repeat){e.preventDefault();if(document.fullscreenElement)void document.exitFullscreen?.().catch(()=>{});else void document.getElementById('cabinet').requestFullscreen?.().catch(()=>{});}
+});
+window.addEventListener('keyup',e=>{if(e.code==='Space'){e.preventDefault();release('space');}});
+window.addEventListener('blur',clearInput);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearInput();});
+for(const el of [button,cv]){
+  el.addEventListener('pointerdown',e=>{if(e.button!==0||!e.isPrimary)return;e.preventDefault();el.setPointerCapture?.(e.pointerId);press('pointer:'+e.pointerId);});
+  el.addEventListener('pointerup',e=>release('pointer:'+e.pointerId));
+  for(const type of ['pointercancel','lostpointercapture'])el.addEventListener(type,e=>{if(held==='pointer:'+e.pointerId)clearInput();});
+}
+button.addEventListener('click',e=>{e.preventDefault();if(e.detail===0&&held===null){press('accessible');release('accessible');}});
+function text(s,x,y,size=40,color='#f6f4e5',align='center',weight=800){ctx.font=weight+' '+size+'px '+font;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillStyle=color;ctx.fillText(s,x,y);}
+function round(x,y,w,h,r,color,stroke,line=3){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=color;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=line;ctx.stroke();}}
+function line(x1,y1,x2,y2,stroke,width=4){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.lineCap='round';ctx.stroke();}
+function ring(x,y,r,color,width=4){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();}
+function dot(x,y,r,color){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();}
+function alpha(color,opacity){return color+Math.round(Math.max(0,Math.min(1,opacity))*255).toString(16).padStart(2,'0');}
+function track(x1,y1,x2,y2,active=false,col='#657786'){
+  const dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy),nx=-dy/len,ny=dx/len;
+  line(x1,y1,x2,y2,'#0b1621',62);line(x1,y1,x2,y2,'#283e4e',49);
+  for(let n=12;n<len;n+=39){let x=x1+dx*n/len,y=y1+dy*n/len;line(x-25*nx,y-25*ny,x+25*nx,y+25*ny,active?'#70737a':'#465563',6);}
+  for(const d of [-13,13])line(x1+d*nx,y1+d*ny,x2+d*nx,y2+d*ny,active?col:'#718492',6);
+}
+function litRoute(route,p,col,width=10){
+  const x=cx+(stations[route]-cx)*p,y=jy+220*p;
+  line(cx,jy,x,y,alpha(col,.18),width+20);line(cx,jy,x,y,col,width);
+}
+function drawYard(){
+  const bg=ctx.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#142e42');bg.addColorStop(.58,'#101e2b');bg.addColorStop(1,'#080f1b');ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  for(let y=155;y<1450;y+=76){line(50,y,1000,y,'#a5c3dd09',2);}
+  for(const x of [65,985])for(let y=380;y<1150;y+=134){round(x-12,y,24,45,4,'#0b1621','#345066');dot(x,y+12,4,'#ffcd79');}
+  for(let i=0;i<12;i++){let y=390+i*52;line(120,y,150,y,'#40566c',2);line(900,y,930,y,'#40566c',2);}
+}
+function drawHUD(){
+  round(40,150,970,152,20,'#07121d','#476074');
+  text('SCORE',170,187,22,'#a3b8cc');const big=fx.time-fx.scoreAt<.30&&!reduced.matches&&fx.to>0;
+  text(fx.shown.toLocaleString(),170,245,big?57:50,'#ffdf88');
+  text('SHIFT TIME',525,187,22,'#a3b8cc');const remaining=Math.max(0,R.DURATION-game.time);text(Math.ceil(remaining)+'s',525,240,49,remaining<10?'#ff8d86':'#f7f4e3');
+  round(425,273,200,8,4,'#29414f');round(425,273,Math.max(1,200*remaining/R.DURATION),8,4,remaining<10?'#ff8d86':'#7edecb');
+  text('SIGNALS',855,187,22,'#a3b8cc');for(let i=0;i<3;i++){const x=795+i*60;round(x-20,232,40,32,8,i<game.misses?'#35212c':'#122d31',i<game.misses?'#804553':'#63e6a9');if(i>=game.misses)dot(x,248,8,'#63e6a9');else text('×',x,248,27,'#ff7b87');}
+  const hot=game.streak>=6,combo=game.streak>=10?'MAX BONUS':game.streak>=3?'CHAIN BONUS':'ROUTE CHAIN';
+  text(combo+'  '+game.streak,50,330,25,hot?'#ffd87a':'#92d9ce','left');
+  text(game.delivered+' DELIVERED',1000,330,25,'#b4c6d7','right');
+  for(let i=0;i<10;i++)round(50+i*25,353,20,6,3,i<game.streak?(hot?'#ffce66':'#63e6a9'):'#2f4959');
+}
+function drawTrain(t){
+  let x=cx,y=385+(jy-385)*Math.min(1,t.age/R.APPROACH);
+  if(t.locked!==null){let p=Math.min(1,Math.max(0,(t.age-R.APPROACH)/R.BRANCH));x=cx+(stations[t.locked]-cx)*p;y=jy+220*p;}
+  const s=R.STATIONS[t.target];ctx.save();ctx.translate(x,y);
+  if(t.express){round(-70,-52,140,104,25,alpha('#ffce66',.14));round(-62,-46,124,92,20,'#142331','#ffce66',4);}
+  else round(-62,-46,124,92,20,'#162b3b',s.color);
+  for(const wheel of [-38,38]){round(wheel-10,40,20,15,4,'#08101a','#547083');}
+  round(-48,-33,96,26,8,s.color);round(-45,-1,90,31,8,'#0a1b2a');text(s.symbol,0,15,32,s.color);
+  dot(-37,36,4,'#f4e6a9');dot(37,36,4,'#f4e6a9');
+  if(t.express){round(68,-25,72,50,12,'#392d19','#ffce66');text('×2',104,0,25,'#ffdc78');}
+  if(t.locked!==null){round(-36,-65,72,21,6,'#07151f','#6c9ca8',2);text('LOCKED',0,-54,13,'#b9d8de');}
+  ctx.restore();
+}
+function drawPlatforms(){
+  for(let i=0;i<3;i++){
+    const s=R.STATIONS[i],x=stations[i],active=i===game.route;
+    const recent=[...fx.bursts].reverse().find(e=>e.route===i),age=recent?fx.time-recent.at:2;
+    const c=recent?.kind==='miss'?'#ff7987':s.color;
+    const pulse=age<.75?1-age/.75:0;
+    if(pulse)round(x-147,1203,294,135,18,alpha(c,.16*pulse),alpha(c,.75*pulse),6);
+    round(x-137,1210,274,120,17,active?'#203847':'#0b1a26',active?s.color:'#52677a',active?4:2);
+    round(x-115,1222,230,9,4,active?s.color:'#263e4d');
+    text(s.symbol,x,1263,43,s.color);
+    text(s.name,x,1310,30,active?'#fff6df':s.color);
+  }
+}
+function drawEffects(){
+  for(const e of fx.bursts){
+    const p=Math.min(1,(fx.time-e.at)/1.05),x=stations[e.route],y=1193;
+    const s=R.STATIONS[e.route],c=e.kind==='miss'?'#ff7987':(e.kind==='express'||e.kind==='milestone')?'#ffdc83':s.color;
+    if(!reduced.matches){
+      ring(x,y,32+p*125,alpha(c,(1-p)*.75),7*(1-p)+2);
+      const count=e.kind==='express'?14:e.kind==='milestone'?10:6;
+      for(let i=0;i<count;i++){
+        const a=-Math.PI+(i/(count-1))*Math.PI*2,d=24+(65+(i%3)*14)*p;
+        const xx=x+Math.cos(a)*d,yy=y+Math.sin(a)*d-34*p;
+        ctx.save();ctx.translate(xx,yy);ctx.rotate(a+p*2);ctx.fillStyle=alpha(c,(1-p)*.85);ctx.fillRect(-5,-3,10,6);ctx.restore();
+      }
+    }
+    const pop=e.kind==='miss'?'MISS':'+'+e.points,yy=reduced.matches?1146:1155-52*p;
+    round(x-93,yy-27,186,54,12,alpha('#091622',.92*(1-p*.48)),alpha(c,1-p*.4));
+    text(pop,x,yy,e.kind==='express'?39:33,alpha(c,1-p*.38));
+  }
+}
+function drawPlaying(){
+  drawHUD();
+  track(cx,385,cx,jy,true,'#b7c7d0');for(let i=0;i<3;i++)track(cx,jy,stations[i],1200,i===game.route,R.STATIONS[i].color);
+  const s=R.STATIONS[game.route];
+  if(fx.switched){const age=fx.time-fx.switched.at;if(age<.32){
+    const p=reduced.matches?1:Math.min(1,age/.22);litRoute(fx.switched.route,p,alpha(s.color,1-age/.42),8);
+  }}
+  for(const e of fx.locks){const age=fx.time-e.at,p=Math.min(1,age/.55),c=R.STATIONS[e.route].color;litRoute(e.route,reduced.matches?1:Math.max(.16,p),alpha(c,(1-p)*.65),8);}
+  for(const t of game.trains.slice().reverse())drawTrain(t);
+  // Oversized mechanical route indicator lives beside the track, never covers a train symbol.
+  const sw=fx.switched?Math.max(0,1-(fx.time-fx.switched.at)/.23):0;
+  const panelX=78,panelY=890;
+  round(panelX,panelY,210,116,18,'#081821',s.color,sw>0?5:3);
+  text('SWITCH',panelX+105,panelY+24,20,'#a1b5c8');
+  for(let i=0;i<3;i++){const xx=panelX+45+i*60;dot(xx,panelY+68,18,i===game.route?R.STATIONS[i].color:'#24404f');text(R.STATIONS[i].symbol,xx,panelY+68,17,i===game.route?'#102229':'#97a8b4');}
+  if(sw>0)ring(panelX+105,panelY+58,25+(reduced.matches?0:sw*35),alpha(s.color,sw*.4),5);
+  const recentLock=fx.locks.at(-1);if(recentLock){const age=fx.time-recentLock.at,col=R.STATIONS[recentLock.route].color;round(760,890,210,82,13,'#102530',alpha(col,Math.max(.3,1-age)),3);text('LATCHED '+R.STATIONS[recentLock.route].symbol,865,931,21,col);}
+  drawPlatforms();drawEffects();
+  const b=fx.banner;if(b){const c=b.kind==='miss'?'#ff7987':b.kind==='hit'?'#7ee4bb':'#ffd978';round(105,1360,840,101,17,'#091823',c,3);text(b.label,525,1391,30,c);text(b.detail,525,1430,24,'#e6e8e6');}
+  else {text(game.time>R.LAST_SPAWN?'LAST TRAINS  •  FINISH THE SHIFT':'SWITCH BEFORE THE JUNCTION',525,1396,29,'#b8d8e0');text('▲  →  ●  →  ◆',525,1431,22,'#7894a8');}
+}
+function drawTitle(){
+  text('ROUTE THE NIGHT',525,242,66,'#ffdb8b');text('ONE SWITCH. THREE DESTINATIONS.',525,331,31,'#c7dde5');
+  track(cx,430,cx,775,true,'#b7c7d0');const route=reduced.matches?0:Math.floor(uiTime/1.5)%3;
+  for(let i=0;i<3;i++){const s=R.STATIONS[i];track(cx,775,stations[i],1000,i===route,s.color);round(stations[i]-128,1005,256,111,18,'#0b1823',s.color);text(s.symbol,stations[i],1044,36,s.color);text(s.name,stations[i],1087,27,s.color);}
+  if(!reduced.matches){const t=(uiTime%1.5)/1.5,x=cx+(stations[route]-cx)*Math.max(0,(t-.65)/.35),y=t<.65?440+335*t/.65:775+225*(t-.65)/.35;round(x-38,y-25,76,50,10,'#142e40',R.STATIONS[route].color);text(R.STATIONS[route].symbol,x,y,26,R.STATIONS[route].color);}
+  text('Tap to switch. Match the symbol.',525,1192,34,'#eef4f4');text('Express trains ×2. Three misses ends the shift.',525,1250,27,'#c3d5df');text('72 SECONDS   •   FREE PLAY',525,1340,30,'#ffdb8b');text(table[0]?'YARD RECORD  '+table[0].score.toLocaleString():'CHASE THE YARD RECORD',525,1402,26,'#7edecb');
+}
+function drawEnd(){
+  text('SHIFT COMPLETE',525,243,60,'#f7d486');text(game.score.toLocaleString(),525,348,87,'#ffdf88');
+  const c=record.record?'#7ee4bb':'#bbd2dc';round(92,411,866,125,20,'#091824',c,3);text(record.label,525,448,34,c);text(record.detail,525,503,28,'#dce7e8');
+  text(game.delivered+' DELIVERED   •   BEST STREAK '+game.bestStreak,525,577,30,'#c0d0db');
+  if(screen==='initials'){
+    text('ENTER YOUR INITIALS',525,650,35,'#ffda83');for(let i=0;i<3;i++){round(245+i*195,730,170,220,25,'#162e40',i===letter?'#ffdc86':'#546b7c',i===letter?7:3);text(initials[i],330+i*195,840,108,'#fff1bb');}
+    text('Tap to change letter. Hold to lock.',525,1040,32,'#cad9e3');text('Auto-saves after ten seconds',525,1100,26,'#8babbc');
+  }else{
+    text('YARD RECORDS',525,656,42,'#7ee4bb');
+    for(let i=0;i<Math.min(8,table.length);i++){const row=table[i];round(155,699+i*78,740,65,10,i===0?'#203b44':'#122332');text(String(i+1).padStart(2,'0')+'   '+row.initials,190,732+i*78,32,'#eef4f4','left');text(row.score.toLocaleString(),860,732+i*78,32,'#ffdc86','right');}
+    if(!table.length)text('No records yet.',525,731,33,'#96abba');
+    text('ONE MORE SHIFT?',525,1385,33,'#f7d486');
+  }
+}
+function draw(){
+  drawYard();text('SIGNAL JUNCTION',525,56,51,'#ffdb8b');text('NIGHT SHIFT   /   RAIL YARD 03',525,110,24,'#a6bed0','center',600);
+  if(screen==='playing')drawPlaying();else if(screen==='title')drawTitle();else drawEnd();
+  text('M: SOUND '+(muted?'OFF':'ON')+'   •   F11: FULLSCREEN',525,1510,22,'#95adbd');
+}
+function step(now){
+  const dt=last?Math.max(0,Math.min(.1,(now-last)/1000)):0;last=now;uiTime+=dt;
+  if(screen==='playing'&&!document.hidden){
+    F.tick(fx,dt);R.advance(game,dt);
+    // Score at each event, not final frame score, so simultaneous arrivals roll up correctly.
+    let total=game.score-game.events.reduce((sum,e)=>sum+(e.kind==='hit'?e.points:0),0);
+    for(const e of game.events.splice(0)){
+      if(e.kind==='hit')total+=e.points;
+      const effect=F.event(fx,e,total);if(effect)sound(effect);
+      if(e.kind==='hit')say('Delivered to '+R.STATIONS[e.target].name+'. '+e.points+' points.'+(e.express?' Express!':''));
+      else if(e.kind==='miss')say('Wrong station. '+(R.MAX_MISSES-game.misses)+' strikes remaining.');
+      else if(e.kind==='over')finish();
+    }
+  }
+  if(screen==='initials'&&held===null&&now-entryTime>10000){while(screen==='initials')lock();}
+  draw();requestAnimationFrame(step);
+}
+requestAnimationFrame(step);
 })();
 </script></body></html>
